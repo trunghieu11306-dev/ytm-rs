@@ -1,0 +1,755 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 82e95c6..38b37c5 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -7,13 +7,15 @@ repository = "https://github.com/grapedjuice/ytm-rs"
+ description = "Native YouTube Music client"
+ 
+ [dependencies]
++discord-rich-presence = "1.1.0"
++global-hotkey = "0.9"
++souvlaki = "0.8.3"
++wry = "0.57.0"
+ anyhow = "1.0.104"
+ base64 = "0.22.1"
+ bytes = "1.12.1"
+ crossbeam-channel = "0.5.17"
+ directories = "6.0.0"
+-discord-rich-presence = "1.1.0"
+-eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
+ egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
+ futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
+ egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
+@@ -36,12 +38,7 @@ sha1 = "0.10.7"
+ sha2 = "0.10.9"
+ hmac = "0.12.1"
+ serde_json = "1.0.151"
+-souvlaki = "0.8.3"
+-tao = "0.37.1"
+ tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+-wry = "0.57.0"
+-rfd = "0.17.2"
+-tray-icon = "0.26.1"
+ url = "2.5.8"
+ # The opt-in renderer: Vulkan, Metal on macOS (renderer.rs).
+ wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
+@@ -61,7 +58,6 @@ unicode-bidi = "0.3"
+ # Cutting the tray menu's song line between letters a reader sees as one (tray.rs).
+ unicode-segmentation = "1.13.3"
+ # System-wide media shortcuts (hotkeys.rs).
+-global-hotkey = "0.9"
+ # The interface in the listener's language, from locales/, built in (i18n.rs).
+ fluent-templates = "0.15.1"
+ # The system's languages, for the default one.
+@@ -96,6 +92,24 @@ uuid = { version = "1.27", features = ["v4"] }
+ # downloads (sing/install.rs). Nothing of it is linked into the app.
+ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
+ 
++[target.'cfg(not(target_os = "ios"))'.dependencies]
++eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
++rfd = "0.17.2"
++tao = "0.37.1"
++tray-icon = "0.26.1"
++
++# iOS: egui runs on wgpu (Metal); glutin/OpenGL is not available on iOS.
++[target.'cfg(target_os = "ios")'.dependencies]
++eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "links", "persistence", "accesskit"] }
++# Only the GL types the shared drawing code names (never run on iOS); no glutin.
++egui_glow = { version = "0.37", default-features = false }
++# rquickjs-sys ships no prebuilt bindings for iOS: generate them (needs Xcode's libclang).
++rquickjs = { version = "0.14.0", features = ["bindgen"] }
++objc2 = "0.6"
++objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSString"] }
++# Playback audio session (keeps music going with the screen off): ios/audio_session.rs.
++objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
++
+ [target.'cfg(windows)'.dependencies]
+ # Sing on the GPU through DirectML.
+ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["directml"] }
+diff --git a/IOS.md b/IOS.md
+new file mode 100644
+index 0000000..011c761
+--- /dev/null
++++ b/IOS.md
+@@ -0,0 +1,46 @@
++# ytm-rs trên iOS (bản port thử nghiệm)
++
++**Trạng thái: chưa có ai chạy thử trên iPhone.** Phần mã đã được kiểm tra kiểu (`cargo check`)
++cho `aarch64-apple-ios`, nhưng chưa được liên kết (link), chưa được ký và chưa chạy trên máy
++thật hay Simulator. Hãy coi đây là điểm khởi đầu để bạn build trên Mac và sửa tiếp.
++
++## Cần có
++- Mac có Xcode (cài thêm Command Line Tools), Rust (`rustup`).
++- Một iPhone, và Sideloadly hoặc AltStore (Apple ID miễn phí: app hết hạn sau 7 ngày, phải cài lại).
++- App này là client YouTube không chính thức, theo GPL-3.0: **không đưa lên App Store**.
++
++## Build
++```sh
++ios/build-ipa.sh          # tạo target/ios/ytm-rs.ipa (chưa ký)
++```
++Rồi mở `ytm-rs.ipa` bằng Sideloadly/AltStore để ký và cài lên iPhone.
++Đổi `CFBundleIdentifier` trong `ios/Info.plist` thành tên riêng của bạn nếu cần.
++Nếu lỗi, dán toàn bộ thông báo lỗi để được sửa tiếp.
++
++## Đã làm
++- `Cargo.toml`: tách thư viện chỉ có ở desktop (`rfd`, `tray-icon`, `tao`, eframe + OpenGL/glutin)
++  khỏi bản iOS. iOS dùng eframe với **wgpu (Metal)**; ứng dụng vốn đã có đường vẽ bằng wgpu.
++- `src/gl.rs`: nơi duy nhất nhắc tới kiểu OpenGL (iOS lấy từ `egui_glow`, không cần glutin).
++- `src/main.rs`, `src/ui/mod.rs`: bản iOS luôn dùng wgpu; `on_exit` tách theo nền tảng;
++  đường dẫn dữ liệu = `~/Library/Application Support/ytm-rs` trong sandbox của app.
++- `src/ios/`: phần thay thế cho những thứ iOS không có:
++  `rfd.rs` (hộp thoại chọn tệp: hiện trả về "không chọn gì"), `tray.rs`, `login.rs`,
++  `turnstile.rs`, và `audio_session.rs` (bật AVAudioSession `Playback` để phát nhạc khi tắt màn hình).
++- Tự cập nhật và "mở khi đăng nhập" bị tắt trên iOS.
++- Điều khiển ở màn hình khóa: dùng backend macOS của souvlaki (MPNowPlayingInfoCenter / MPRemoteCommandCenter), vốn cũng có trên iOS.
++- `ios/Info.plist` (có `UIBackgroundModes = audio`) và `ios/build-ipa.sh`.
++
++## Chưa làm / chưa chắc chắn
++1. **Đăng nhập Google/Spotify**: hiện chỉ báo "chưa hỗ trợ". Trên desktop đây là một tiến trình con mở
++   cửa sổ webview, iOS không làm được. Cần viết lại bằng WKWebView dạng sheet (wry hỗ trợ iOS).
++   Khi chưa đăng nhập vẫn duyệt, tìm kiếm và phát nhạc được.
++2. **Chọn tệp / lưu tệp / chọn thư mục** (tải lên nhạc, xuất playlist, thư mục tải về): cần `UIDocumentPicker`.
++3. **Vùng an toàn (tai thỏ, thanh Home)** và **giao diện cảm ứng**: egui chạy được trên iOS nhưng
++   bố cục desktop (thanh tiêu đề tự vẽ, mini player, phím tắt) chưa được chỉnh cho điện thoại.
++4. **Bài giới hạn tuổi**: cần `yt-dlp` + Node.js chạy dưới dạng tiến trình con, iOS cấm. Bài đó sẽ không phát được.
++5. **Chạy nền**: chưa kiểm tra tiến trình tải/phát có bị iOS tạm dừng khi tắt màn hình hay không.
++6. Các tính năng khác chưa kiểm tra: AirPlay/Chromecast, Recognize song (micro), Sing, Discord (vô nghĩa trên iOS).
++7. `rquickjs` bật tính năng `bindgen` cho iOS (vì crate không có sẵn binding iOS). Mình **chưa** kiểm tra được bước
++   này trong sandbox (cần SDK của Xcode). Khi kiểm tra kiểu, mình đã mượn tạm binding macOS ARM64.
++8. Bản desktop (Windows/Linux/macOS) **chưa** được biên dịch lại sau các sửa đổi (sandbox thiếu thư viện GTK). Các sửa
++   đổi đều đặt sau `cfg(target_os = "ios")` hoặc là đổi tên đường dẫn tương đương, nên rủi ro thấp nhưng chưa chứng minh.
+diff --git a/ios/Info.plist b/ios/Info.plist
+new file mode 100644
+index 0000000..4beaee8
+--- /dev/null
++++ b/ios/Info.plist
+@@ -0,0 +1,34 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++    <key>CFBundleExecutable</key><string>ytm-rs</string>
++    <!-- Change this to your own reverse-DNS name; sideloading tools may rewrite it. -->
++    <key>CFBundleIdentifier</key><string>com.example.ytm-rs</string>
++    <key>CFBundleName</key><string>ytm-rs</string>
++    <key>CFBundleDisplayName</key><string>ytm-rs</string>
++    <key>CFBundlePackageType</key><string>APPL</string>
++    <key>CFBundleShortVersionString</key><string>0.4.2</string>
++    <key>CFBundleVersion</key><string>1</string>
++    <key>MinimumOSVersion</key><string>15.0</string>
++    <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
++    <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
++    <!-- Keeps the music playing with the screen off (see src/ios/audio_session.rs). -->
++    <key>UIBackgroundModes</key><array><string>audio</string></array>
++    <key>UILaunchScreen</key><dict/>
++    <key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
++    <key>UISupportedInterfaceOrientations</key>
++    <array>
++        <string>UIInterfaceOrientationPortrait</string>
++        <string>UIInterfaceOrientationLandscapeLeft</string>
++        <string>UIInterfaceOrientationLandscapeRight</string>
++    </array>
++    <key>CFBundleIcons</key>
++    <dict>
++        <key>CFBundlePrimaryIcon</key>
++        <dict>
++            <key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>
++        </dict>
++    </dict>
++</dict>
++</plist>
+diff --git a/ios/build-ipa.sh b/ios/build-ipa.sh
+new file mode 100755
+index 0000000..52d2776
+--- /dev/null
++++ b/ios/build-ipa.sh
+@@ -0,0 +1,30 @@
++#!/bin/bash
++# Builds ytm-rs for iPhone and packs an unsigned .ipa. Run on a Mac with Xcode installed.
++#   ios/build-ipa.sh            -> target/ios/ytm-rs.ipa
++# Sign and install it with Sideloadly or AltStore (free Apple ID: the app lasts 7 days),
++# or with Xcode's "Devices and Simulators" window after re-signing. See IOS.md.
++set -euo pipefail
++cd "$(dirname "$0")/.."
++
++TARGET="${TARGET:-aarch64-apple-ios}"   # aarch64-apple-ios-sim for the Simulator
++OUT=target/ios
++APP="$OUT/Payload/ytm-rs.app"
++
++command -v xcrun >/dev/null || { echo "Needs Xcode (xcrun not found)"; exit 1; }
++rustup target add "$TARGET"
++
++# bindgen (for rquickjs) must see the iOS SDK's headers.
++export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
++export BINDGEN_EXTRA_CLANG_ARGS="--target=arm64-apple-ios -isysroot $SDKROOT"
++export IPHONEOS_DEPLOYMENT_TARGET=15.0
++
++cargo build --release --target "$TARGET"
++
++rm -rf "$OUT/Payload" "$OUT/ytm-rs.ipa"
++mkdir -p "$APP"
++cp "target/$TARGET/release/ytm-rs" "$APP/ytm-rs"
++cp ios/Info.plist "$APP/Info.plist"
++sips -z 120 120 assets/icon/icon.png --out "$APP/AppIcon60x60@2x.png" >/dev/null
++sips -z 180 180 assets/icon/icon.png --out "$APP/AppIcon60x60@3x.png" >/dev/null
++(cd "$OUT" && zip -qr ytm-rs.ipa Payload)
++echo "Done: $OUT/ytm-rs.ipa"
+diff --git a/src/autostart.rs b/src/autostart.rs
+index 02381bc..84e0e79 100644
+--- a/src/autostart.rs
++++ b/src/autostart.rs
+@@ -47,7 +47,7 @@ pub fn launched() -> bool {
+ 
+ /// Whether the app can put itself in the system's list here.
+ pub fn supported() -> bool {
+-    !crate::update::flatpak()
++    !cfg!(target_os = "ios") && !crate::update::flatpak()
+ }
+ 
+ /// Have the system start this copy when the user signs in, or no longer. Copies share
+diff --git a/src/downloads.rs b/src/downloads.rs
+index 43d68c5..99cf180 100644
+--- a/src/downloads.rs
++++ b/src/downloads.rs
+@@ -16,6 +16,8 @@
+ //! (loose, or in another list's folder) stays where it is. With `per_artist` on too, an
+ //! album's folder goes in one named after its artist.
+ 
++#[cfg(target_os = "ios")]
++use crate::ios::rfd;
+ use std::collections::{HashMap, HashSet};
+ use std::path::{Path, PathBuf};
+ use std::sync::atomic::{AtomicBool, Ordering};
+diff --git a/src/gl.rs b/src/gl.rs
+new file mode 100644
+index 0000000..abe88cb
+--- /dev/null
++++ b/src/gl.rs
+@@ -0,0 +1,8 @@
++//! The OpenGL types the drawing code names. eframe provides them where it has an
++//! OpenGL window backend; iOS has none (no glutin), so there they come from `egui_glow`
++//! directly. iOS always draws through wgpu (Metal), so none of this runs there.
++
++#[cfg(not(target_os = "ios"))]
++pub use eframe::{egui_glow, glow};
++#[cfg(target_os = "ios")]
++pub use egui_glow::{self, glow};
+diff --git a/src/ios/audio_session.rs b/src/ios/audio_session.rs
+new file mode 100644
+index 0000000..3e519b8
+--- /dev/null
++++ b/src/ios/audio_session.rs
+@@ -0,0 +1,21 @@
++//! iOS plays sound only through an audio session. Without the `Playback` category the
++//! music stops when the screen locks or the app goes to the background, and the ring/
++//! silent switch mutes it. Needs `UIBackgroundModes` = `audio` in Info.plist too.
++
++use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryPlayback};
++
++pub fn start_playback() {
++    // SAFETY: plain calls on the shared session, made once on the main thread at launch;
++    // `AVAudioSessionCategoryPlayback` is a constant string the system provides.
++    unsafe {
++        let session = AVAudioSession::sharedInstance();
++        if let Some(category) = AVAudioSessionCategoryPlayback {
++            if let Err(e) = session.setCategory_error(category) {
++                log::warn!("audio session: category: {e:?}");
++            }
++        }
++        if let Err(e) = session.setActive_error(true) {
++            log::warn!("audio session: activate: {e:?}");
++        }
++    }
++}
+diff --git a/src/ios/login.rs b/src/ios/login.rs
+new file mode 100644
+index 0000000..f646cda
+--- /dev/null
++++ b/src/ios/login.rs
+@@ -0,0 +1,31 @@
++//! Sign-in. On desktop a child process opens a webview window (tao + wry), which iOS
++//! cannot do: no child processes, and one UIApplication run loop. The plan (IOS.md) is a
++//! WKWebView sheet over the app; until then signing in reports that it's unavailable and
++//! the app works signed out (browsing, search, playback).
++
++use std::path::PathBuf;
++
++#[derive(Clone, Copy)]
++pub enum Site {
++    Google,
++    Spotify,
++}
++
++pub enum Outcome {
++    Cookie(String),
++    Cancelled,
++    Failed(String),
++}
++
++pub const FLAG: &str = "--login";
++pub const SPOTIFY_FLAG: &str = "--login-spotify";
++
++pub fn spawn(_site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
++    done(Outcome::Failed("signing in isn't available in the iOS build yet".into()));
++}
++
++pub fn child_main(_site: Site, _profile_dir: PathBuf) {}
++
++pub fn forget(profile_dir: &std::path::Path) {
++    let _ = std::fs::remove_dir_all(profile_dir);
++}
+diff --git a/src/ios/mod.rs b/src/ios/mod.rs
+new file mode 100644
+index 0000000..ca03127
+--- /dev/null
++++ b/src/ios/mod.rs
+@@ -0,0 +1,5 @@
++//! Stand-ins for the desktop-only parts, used when building for iOS (see IOS.md).
++//! Each keeps the API of the module it replaces, so the rest of the app builds as it is.
++
++pub mod rfd;
++pub mod audio_session;
+diff --git a/src/ios/rfd.rs b/src/ios/rfd.rs
+new file mode 100644
+index 0000000..a21109d
+--- /dev/null
++++ b/src/ios/rfd.rs
+@@ -0,0 +1,42 @@
++//! File and folder pickers. The desktop build uses the `rfd` crate, which has no iOS
++//! backend. These always answer "nothing picked"; the real thing is `UIDocumentPicker`
++//! (see IOS.md, "Still to do").
++
++use std::path::{Path, PathBuf};
++
++#[derive(Default)]
++pub struct FileDialog;
++
++impl FileDialog {
++    pub fn new() -> Self {
++        Self
++    }
++    pub fn set_title(self, _title: impl Into<String>) -> Self {
++        self
++    }
++    pub fn set_file_name(self, _name: impl Into<String>) -> Self {
++        self
++    }
++    pub fn set_directory(self, _dir: impl AsRef<Path>) -> Self {
++        self
++    }
++    pub fn add_filter(self, _name: impl Into<String>, _extensions: &[impl ToString]) -> Self {
++        self
++    }
++    pub fn pick_file(self) -> Option<PathBuf> {
++        log::warn!("file picker: not available on iOS yet");
++        None
++    }
++    pub fn pick_files(self) -> Option<Vec<PathBuf>> {
++        log::warn!("file picker: not available on iOS yet");
++        None
++    }
++    pub fn pick_folder(self) -> Option<PathBuf> {
++        log::warn!("folder picker: not available on iOS yet");
++        None
++    }
++    pub fn save_file(self) -> Option<PathBuf> {
++        log::warn!("save dialog: not available on iOS yet");
++        None
++    }
++}
+diff --git a/src/ios/tray.rs b/src/ios/tray.rs
+new file mode 100644
+index 0000000..49e59c2
+--- /dev/null
++++ b/src/ios/tray.rs
+@@ -0,0 +1,48 @@
++//! There is no tray on iOS. Same API as `tray.rs`; the tray never exists, so nothing
++//! is ever clicked. (Lock-screen controls come from `media.rs` through souvlaki.)
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Cmd {
++    Click,
++    Toggle,
++    PlayPause,
++    Next,
++    Prev,
++    Recognize,
++    Quit,
++}
++
++pub fn double_click_time() -> std::time::Duration {
++    std::time::Duration::from_millis(500)
++}
++
++#[derive(Debug)]
++pub struct Unsupported(pub String);
++
++impl std::fmt::Display for Unsupported {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str(&self.0)
++    }
++}
++
++impl std::error::Error for Unsupported {}
++
++pub struct Tray;
++
++impl Tray {
++    pub fn new(_icon: &crate::appicon::Variant, _wake: impl Fn() + Send + Sync + Clone + 'static) -> anyhow::Result<Self> {
++        Err(Unsupported("iOS has no system tray".into()).into())
++    }
++    pub fn set_shown(&mut self, _shown: bool) {}
++    pub fn set_now(&mut self, _song: Option<(&str, &str)>, _playing: bool) {}
++}
++
++pub fn take() -> Vec<Cmd> {
++    Vec::new()
++}
++
++pub fn interacting() -> bool {
++    false
++}
++
++pub fn finish_interaction() {}
+diff --git a/src/ios/turnstile.rs b/src/ios/turnstile.rs
+new file mode 100644
+index 0000000..bf83b7b
+--- /dev/null
++++ b/src/ios/turnstile.rs
+@@ -0,0 +1,12 @@
++//! Cloudflare Turnstile token for the lyrics server: needs a webview in a child process
++//! on desktop. Not possible on iOS as is; lyrics fall back to the other sources.
++
++use std::path::PathBuf;
++
++pub const FLAG: &str = "--turnstile";
++
++pub fn obtain(_profile_dir: PathBuf) -> anyhow::Result<String> {
++    anyhow::bail!("Turnstile needs a webview window, which the iOS build doesn't have yet")
++}
++
++pub fn child_main(_profile_dir: PathBuf) {}
+diff --git a/src/main.rs b/src/main.rs
+index 77c6d07..35e00ed 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -3,6 +3,9 @@
+ // First: its tr! is used everywhere after.
+ #[macro_use]
+ mod i18n;
++mod gl;
++#[cfg(target_os = "ios")]
++mod ios;
+ mod appicon;
+ mod autostart;
+ mod fullscreen;
+@@ -39,6 +42,10 @@ mod lastfm;
+ mod scrobble_store;
+ #[cfg(test)]
+ mod scrobble_tests;
++#[cfg(not(target_os = "ios"))]
++mod login;
++#[cfg(target_os = "ios")]
++#[path = "ios/login.rs"]
+ mod login;
+ mod link;
+ mod listenbrainz;
+@@ -69,8 +76,16 @@ mod theme;
+ mod themes_site;
+ mod transfer;
+ mod translate;
++#[cfg(not(target_os = "ios"))]
++mod tray;
++#[cfg(target_os = "ios")]
++#[path = "ios/tray.rs"]
+ mod tray;
+ mod trim;
++#[cfg(not(target_os = "ios"))]
++mod turnstile;
++#[cfg(target_os = "ios")]
++#[path = "ios/turnstile.rs"]
+ mod turnstile;
+ mod ui;
+ mod update;
+@@ -107,6 +122,9 @@ fn main() -> eframe::Result {
+             unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024) };
+         }
+     }
++    // iOS: music must keep playing with the screen off (also needs UIBackgroundModes=audio).
++    #[cfg(target_os = "ios")]
++    ios::audio_session::start_playback();
+     // Sing's worker (a copy of the app, started by Sing): it never returns.
+     sing::worker::run_if_asked();
+     // The updater's helper, run from its copy in the updates folder.
+@@ -196,9 +214,18 @@ fn main() -> eframe::Result {
+     }
+     let options = eframe::NativeOptions {
+         viewport,
+-        renderer: match renderer {
+-            renderer::Renderer::OpenGl => eframe::Renderer::Glow,
+-            renderer::Renderer::Wgpu => eframe::Renderer::Wgpu,
++        renderer: {
++            // iOS has no OpenGL window backend (no glutin): Metal through wgpu only.
++            #[cfg(target_os = "ios")]
++            {
++                let _ = renderer;
++                eframe::Renderer::Wgpu
++            }
++            #[cfg(not(target_os = "ios"))]
++            match renderer {
++                renderer::Renderer::OpenGl => eframe::Renderer::Glow,
++                renderer::Renderer::Wgpu => eframe::Renderer::Wgpu,
++            }
+         },
+         persist_window: !background,
+         // Settings live with the rest of the data: beside the portable exe, or a
+@@ -210,7 +237,8 @@ fn main() -> eframe::Result {
+         stencil_buffer: 0,
+         // Dev hooks: YTM_FPS paces frames itself (see `ui::pace`), so vsync is off;
+         // YTM_NO_VSYNC turns it off as a driver forcing it off would.
+-        glow_options: eframe::egui_glow::GlowConfiguration {
++        #[cfg(not(target_os = "ios"))]
++        glow_options: crate::gl::egui_glow::GlowConfiguration {
+             vsync: std::env::var_os("YTM_FPS").is_none() && std::env::var_os("YTM_NO_VSYNC").is_none(),
+             ..Default::default()
+         },
+@@ -293,11 +321,14 @@ fn main() -> eframe::Result {
+             // Which GL driver this is, for reports of drawing problems (Windows on ARM runs
+             // GL through Mesa's D3D12 layer), and for the title bar's driver workaround, which
+             // has to tell one Intel chip's driver from another's.
++            #[cfg(target_os = "ios")]
++            let gl_vendor: Option<String> = None;
++            #[cfg(not(target_os = "ios"))]
+             let gl_vendor = cc.gl.as_ref().map(|gl| {
+-                use eframe::glow::HasContext;
++                use crate::gl::glow::HasContext;
+                 // SAFETY: plain string queries on the current context.
+                 let (vendor, renderer, version) =
+-                    unsafe { (gl.get_parameter_string(eframe::glow::VENDOR), gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION)) };
++                    unsafe { (gl.get_parameter_string(crate::gl::glow::VENDOR), gl.get_parameter_string(crate::gl::glow::RENDERER), gl.get_parameter_string(crate::gl::glow::VERSION)) };
+                 log::info!("gl: {renderer} ({version}, {vendor})");
+                 format!("{renderer} ({vendor})")
+             });
+@@ -335,14 +366,21 @@ fn main() -> eframe::Result {
+             // The animated background needs the GPU context; without it the UI falls back
+             // to a flat gradient.
+             let shader = std::env::var_os("YTM_NO_SHADER").is_none();
++            #[cfg(not(target_os = "ios"))]
+             if let Some(gl) = &cc.gl {
+                 shader::install_glass(gl);
+             }
++            #[cfg(not(target_os = "ios"))]
+             let bg = match (&cc.gl, &cc.wgpu_render_state) {
+                 (Some(gl), _) if shader => shader::Background::new(gl).map_err(|e| log::warn!("background shader unavailable: {e:#}")).ok(),
+                 (_, Some(rs)) if shader => Some(shader::Background::new_wgpu(rs)),
+                 _ => None,
+             };
++            #[cfg(target_os = "ios")]
++            let bg = match &cc.wgpu_render_state {
++                Some(rs) if shader => Some(shader::Background::new_wgpu(rs)),
++                _ => None,
++            };
+ 
+             Ok(Box::new(ui::App::new(
+                 backend,
+@@ -380,6 +418,7 @@ fn main() -> eframe::Result {
+             renderer::Renderer::OpenGl if renderer::retry().is_some() => {
+                 log::error!("renderer: OpenGL fallback failed: {error}");
+             }
++            #[cfg(not(target_os = "ios"))]
+             renderer::Renderer::OpenGl if !started.get()
+                 && renderer::retry().is_none()
+                 && matches!(error, eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_))
+@@ -433,12 +472,16 @@ fn show_startup_error(error: &str, background: bool) {
+     // `run_native` may fail before its creation callback initializes localization.
+     i18n::init(None);
+     let log = log_file_path().filter(|path| path.exists());
++    #[cfg(not(target_os = "ios"))]
+     rfd::MessageDialog::new()
+         .set_level(rfd::MessageLevel::Error)
+         .set_title(tr!("window-startup-error-title"))
+         .set_description(startup_error_description(error, log.as_deref()))
+         .set_buttons(rfd::MessageButtons::Ok)
+         .show();
++    // iOS has no native message box here: the log is all there is.
++    #[cfg(target_os = "ios")]
++    log::error!("{}", startup_error_description(error, log.as_deref()));
+ }
+ 
+ fn log_file_path() -> Option<std::path::PathBuf> {
+@@ -649,6 +692,13 @@ pub fn data_dir() -> std::path::PathBuf {
+     if let Some(dir) = update::portable_dir() {
+         return dir.join("data");
+     }
++    // iOS: `directories` has no iOS support; the app's own sandbox (HOME) is the place.
++    #[cfg(target_os = "ios")]
++    {
++        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
++        home.join("Library").join("Application Support").join("ytm-rs")
++    }
++    #[cfg(not(target_os = "ios"))]
+     directories::ProjectDirs::from("", "", "ytm-rs").expect("no home directory").data_dir().to_path_buf()
+ }
+ 
+diff --git a/src/playlist_export.rs b/src/playlist_export.rs
+index 7025ade..a50870b 100644
+--- a/src/playlist_export.rs
++++ b/src/playlist_export.rs
+@@ -1,5 +1,7 @@
+ //! Save a playlist's track metadata in its original order.
+ 
++#[cfg(target_os = "ios")]
++use crate::ios::rfd;
+ use std::collections::HashSet;
+ use std::io::{BufWriter, Write};
+ use std::path::{Path, PathBuf};
+diff --git a/src/shader.rs b/src/shader.rs
+index 469f6d3..4896a7b 100644
+--- a/src/shader.rs
++++ b/src/shader.rs
+@@ -10,7 +10,7 @@
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Arc, Mutex, OnceLock};
+ 
+-use eframe::glow::{self, HasContext};
++use crate::gl::glow::{self, HasContext};
+ 
+ use crate::art::{Art, SIZE};
+ 
+@@ -430,7 +430,7 @@ impl Background {
+     }
+ 
+     pub fn new(gl: &glow::Context) -> anyhow::Result<Self> {
+-        let version = eframe::egui_glow::ShaderVersion::get(gl);
++        let version = crate::gl::egui_glow::ShaderVersion::get(gl);
+         let header = format!(
+             "{}\n#define NEW_SHADER_INTERFACE {}\n#define GRID {GRID}\n{}\n",
+             version.version_declaration(),
+@@ -524,7 +524,7 @@ impl Background {
+             return;
+         }
+         let (gl_state, pending, live) = (self.gl.clone(), self.pending.clone(), self.live.clone());
+-        let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
++        let cb = crate::gl::egui_glow::CallbackFn::new(move |info, painter| {
+             let gl = painter.gl();
+             let mut guard = gl_state.lock().unwrap();
+             let Some(s) = guard.as_mut() else { return };
+@@ -841,7 +841,7 @@ pub fn shrink_glass(gl: &glow::Context) {
+ }
+ 
+ fn make_glass(gl: &glow::Context) -> anyhow::Result<GlassGl> {
+-    let version = eframe::egui_glow::ShaderVersion::get(gl);
++    let version = crate::gl::egui_glow::ShaderVersion::get(gl);
+     anyhow::ensure!(version.is_new_shader_interface(), "needs a newer OpenGL");
+     let header = format!("{}\n#define IN in\n#define OUT out\n", version.version_declaration());
+     unsafe {
+@@ -902,7 +902,7 @@ fn frost_with(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright: f32,
+     if f.opacity <= 0.0 || f.look[0] <= 0.0 || !glass_ready() {
+         return;
+     }
+-    let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
++    let cb = crate::gl::egui_glow::CallbackFn::new(move |info, painter| {
+         let gl = painter.gl();
+         let Some(lock) = GLASS.get() else { return };
+         let mut guard = lock.lock().unwrap();
+diff --git a/src/ui/account.rs b/src/ui/account.rs
+index 78bf13c..c40ac92 100644
+--- a/src/ui/account.rs
++++ b/src/ui/account.rs
+@@ -1,5 +1,7 @@
+ //! The Google and Spotify sign-in windows, and uploading songs to the account.
+ 
++#[cfg(target_os = "ios")]
++use crate::ios::rfd;
+ use std::sync::atomic::Ordering;
+ 
+ use crate::backend::Req;
+diff --git a/src/ui/dialogs.rs b/src/ui/dialogs.rs
+index a12e96b..3101a0e 100644
+--- a/src/ui/dialogs.rs
++++ b/src/ui/dialogs.rs
+@@ -1,5 +1,7 @@
+ //! Dialogs: new and edited playlists, collaborators, confirmations, and their parts.
+ 
++#[cfg(target_os = "ios")]
++use crate::ios::rfd;
+ use std::collections::{HashSet, VecDeque};
+ 
+ use egui::{Color32, Ui};
+diff --git a/src/ui/mod.rs b/src/ui/mod.rs
+index ba69eed..256a14c 100644
+--- a/src/ui/mod.rs
++++ b/src/ui/mod.rs
+@@ -2748,6 +2748,7 @@ impl eframe::App for App {
+         if self.window_hidden {
+             if self.trim == Trim::Paint {
+                 // This frame is painted for it: the textures go now, not when the window's back.
++                #[cfg(not(target_os = "ios"))]
+                 if let Some(gl) = frame.gl() {
+                     crate::shader::shrink_glass(gl);
+                 }
+@@ -3179,12 +3180,26 @@ impl eframe::App for App {
+         self.last_saved = std::time::Instant::now();
+     }
+ 
+-    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
++    #[cfg(not(target_os = "ios"))]
++    fn on_exit(&mut self, gl: Option<&crate::gl::glow::Context>) {
+         self.settle_now();
+         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
+             bg.destroy(gl);
+             crate::shader::destroy_glass(gl);
+         }
++        self.on_exit_common();
++    }
++
++    // eframe without its OpenGL backend (iOS) calls `on_exit` with no GL context.
++    #[cfg(target_os = "ios")]
++    fn on_exit(&mut self) {
++        self.settle_now();
++        self.on_exit_common();
++    }
++}
++
++impl App {
++    fn on_exit_common(&mut self) {
+         // A downloaded update installs as the app closes (and relaunches it when the
+         // user asked to restart).
+         let update_ready = self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
+@@ -3700,6 +3715,10 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
+ /// It can't change while running, and the check touches the disk, so it runs once.
+ fn updatable() -> bool {
+     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    // iOS apps can't replace themselves: updates come as a new install.
++    if cfg!(target_os = "ios") {
++        return false;
++    }
+     *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
+ }
+ 
+diff --git a/src/ui/settings_file.rs b/src/ui/settings_file.rs
+index ce45e27..096915d 100644
+--- a/src/ui/settings_file.rs
++++ b/src/ui/settings_file.rs
+@@ -4,6 +4,8 @@
+ //! else from the vault, and not what belongs to this computer (the window's place, the
+ //! audio device, the downloads folder, opening at sign-in).
+ 
++#[cfg(target_os = "ios")]
++use crate::ios::rfd;
+ use std::collections::BTreeMap;
+ use std::path::PathBuf;
+ 
+diff --git a/src/ui/theme_store.rs b/src/ui/theme_store.rs
+index a6578a4..1c6ebac 100644
+--- a/src/ui/theme_store.rs
++++ b/src/ui/theme_store.rs
+@@ -1,6 +1,8 @@
+ //! Themes from outside the app: installed from where they're shared (a link, or a card in
+ //! Settings › Themes) or from a file, and removed again.
+ 
++#[cfg(target_os = "ios")]
++use crate::ios::rfd;
+ use std::collections::{HashMap, HashSet};
+ use std::path::{Path, PathBuf};
+ use std::time::{Duration, Instant};
