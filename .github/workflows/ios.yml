@@ -1,0 +1,35 @@
+name: ios-ipa
+
+# Chạy bằng tay: tab Actions -> "ios-ipa" -> Run workflow.
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Áp patch iOS
+        run: git apply --whitespace=nowarn ytm-rs-ios.patch
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ios-${{ hashFiles('Cargo.toml') }}
+
+      - name: Build .ipa
+        run: ios/build-ipa.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ytm-rs-ipa
+          path: target/ios/ytm-rs.ipa
